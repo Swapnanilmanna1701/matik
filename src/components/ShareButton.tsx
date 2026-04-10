@@ -178,7 +178,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
 const styles = StyleSheet.create({
   wrapper: {
     alignSelf: 'center',
-    marginTop: Spacing.xl,
+    marginTop: Spacing.md,
     width: '80%',
   },
   pressable: {

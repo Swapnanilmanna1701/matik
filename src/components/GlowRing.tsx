@@ -122,15 +122,14 @@ export const GlowRing: React.FC<GlowRingProps> = ({ active, burst = false }) => 
   );
 };
 
-const RING_SIZE = 280;
+const RING_SIZE = 200;
 
 const styles = StyleSheet.create({
   container: {
-    position: 'absolute',
-    width: RING_SIZE,
-    height: RING_SIZE,
+    ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'visible',
   },
   ring: {
     position: 'absolute',

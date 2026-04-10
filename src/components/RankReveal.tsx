@@ -155,15 +155,15 @@ export const RankReveal: React.FC<RankRevealProps> = ({
 const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
-    marginVertical: Spacing.md,
+    marginVertical: Spacing.sm,
     width: '80%',
     alignSelf: 'center',
   },
   card: {
     width: '100%',
     alignItems: 'center',
-    paddingVertical: Spacing.lg,
-    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.lg,
     backgroundColor: Colors.bgCard,
     borderRadius: 20,
     borderWidth: 1,

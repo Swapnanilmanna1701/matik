@@ -1,31 +1,20 @@
 /**
  * ScoreRevealScreen — Futuristic post-game score reveal for Matiks.
  *
+ * Layout: Fixed background layers (Aurora + Particles + Confetti) sit
+ * behind an Animated.ScrollView that holds all interactive content.
+ * This ensures the screen is scrollable on smaller devices while the
+ * ambient effects remain pinned.
+ *
  * Animation sequence:
- *   Phase 1 (idle → counting):
- *     - Aurora background starts breathing
- *     - Floating particles drift in
- *     - Avatar with orbiting ring scales in
- *     - "GAME OVER" fades in with neon glow
- *
- *   Phase 2 (counting):
- *     - Glow ring activates behind score area
- *     - Score counter ticks up with neon text glow ramping
- *     - Numbers accelerate, then screen shakes on landing
- *
- *   Phase 3 (reveal):
- *     - Burst flash on glow ring
- *     - Confetti particle explosion (Skia on native)
- *     - Combo streak badge bounces in with shockwave
- *     - Rank card slides up with holographic shimmer
- *
- *   Phase 4 (complete):
- *     - Share button rotates in with neon border cycling
- *     - "Plays on Matiks" tagline fades in
+ *   Phase 1 (idle → counting): Aurora + particles + header + avatar
+ *   Phase 2 (counting): Glow ring + score tick-up + neon glow ramp
+ *   Phase 3 (reveal): Burst + confetti + combo badge + rank card
+ *   Phase 4 (complete): Share button + tagline
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View, Platform, StatusBar } from 'react-native';
+import { StyleSheet, Text, View, Platform, StatusBar, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   useSharedValue,
@@ -74,6 +63,7 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
 
   const [phase, setPhase] = useState<AnimationPhase>('idle');
 
+  // Timer management
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const addTimer = useCallback((fn: () => void, ms: number) => {
     const id = setTimeout(fn, ms);
@@ -95,7 +85,6 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
   const taglineTranslateY = useSharedValue(20);
 
   useEffect(() => {
-    // Header fade + slide
     headerOpacity.value = withDelay(
       200,
       withTiming(1, { duration: reducedMotion ? 50 : 800, easing: Easing.out(Easing.cubic) })
@@ -104,14 +93,11 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
       200,
       withSpring(0, { damping: 14, stiffness: 80 })
     );
-
-    // "GAME OVER" neon glow ramps up
     gameOverGlow.value = withDelay(
       400,
       withTiming(1, { duration: reducedMotion ? 50 : 1200, easing: Easing.out(Easing.cubic) })
     );
 
-    // Begin counting after entrance settles
     addTimer(() => setPhase('counting'), reducedMotion ? 100 : 1000);
 
     return () => {
@@ -131,7 +117,7 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
     onShare?.();
   }, [onShare]);
 
-  // Tagline entrance when complete
+  // Tagline entrance
   useEffect(() => {
     if (phase !== 'complete') return;
     taglineOpacity.value = withDelay(
@@ -142,13 +128,13 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
       400,
       withSpring(0, { damping: 14, stiffness: 80 })
     );
-
     return () => {
       cancelAnimation(taglineOpacity);
       cancelAnimation(taglineTranslateY);
     };
   }, [phase, taglineOpacity, taglineTranslateY]);
 
+  // Animated styles
   const headerStyle = useAnimatedStyle(() => ({
     opacity: headerOpacity.value,
     transform: [{ translateY: headerTranslateY.value }],
@@ -171,13 +157,7 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
 
   return (
     <View
-      style={[
-        styles.screen,
-        {
-          paddingTop: insets.top + Spacing.sm,
-          paddingBottom: insets.bottom + Spacing.md,
-        },
-      ]}
+      style={[styles.root, { paddingTop: insets.top }]}
       accessible
       accessibilityLabel="Game over score reveal screen"
     >
@@ -187,92 +167,114 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
         translucent={Platform.OS === 'android'}
       />
 
-      {/* === Background layers === */}
+      {/* ── Fixed background layers (don't scroll) ── */}
       <AuroraBackground />
       <FloatingParticles />
-
-      {/* === Confetti overlay === */}
       <ConfettiCanvas active={isRevealed} />
 
-      {/* === Header === */}
-      <Animated.View style={[styles.header, headerStyle]}>
-        <Animated.Text
-          style={[styles.gameOverLabel, gameOverGlowStyle]}
-          accessibilityRole="header"
-        >
-          GAME OVER
-        </Animated.Text>
+      {/* ── Scrollable content ── */}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: insets.bottom + Spacing.xl },
+        ]}
+        showsVerticalScrollIndicator={false}
+        bounces
+        overScrollMode="always"
+      >
+        {/* Header */}
+        <Animated.View style={[styles.header, headerStyle]}>
+          <Animated.Text
+            style={[styles.gameOverLabel, gameOverGlowStyle]}
+            accessibilityRole="header"
+          >
+            GAME OVER
+          </Animated.Text>
 
-        <View style={styles.playerRow}>
-          <AvatarRing initial={gameData.playerInitial} visible={phase !== 'idle'} />
-          <View style={styles.playerInfo}>
-            <Text style={styles.playerName}>{gameData.playerName}</Text>
-            <Text style={styles.playerSubtitle}>Math Duel Champion</Text>
+          <View style={styles.playerRow}>
+            <AvatarRing initial={gameData.playerInitial} visible={phase !== 'idle'} />
+            <View style={styles.playerInfo}>
+              <Text style={styles.playerName}>{gameData.playerName}</Text>
+              <Text style={styles.playerSubtitle}>Math Duel Champion</Text>
+            </View>
           </View>
+        </Animated.View>
+
+        {/* Score area with glow ring behind */}
+        <View style={styles.scoreArea}>
+          <GlowRing active={isCounting} burst={isRevealed} />
+          {isCounting && (
+            <ScoreCounter
+              targetScore={gameData.finalScore}
+              onCountComplete={handleScoreCountComplete}
+              reducedMotion={reducedMotion}
+            />
+          )}
         </View>
-      </Animated.View>
 
-      {/* === Score area with glow ring === */}
-      <View style={styles.scoreArea}>
-        <GlowRing active={isCounting} burst={isRevealed} />
-        {isCounting && (
-          <ScoreCounter
-            targetScore={gameData.finalScore}
-            onCountComplete={handleScoreCountComplete}
-            reducedMotion={reducedMotion}
-          />
+        {/* Combo Streak */}
+        <ComboStreakBadge
+          streak={gameData.comboStreak}
+          visible={isRevealed}
+          reducedMotion={reducedMotion}
+        />
+
+        {/* Rank Reveal */}
+        <RankReveal
+          rank={gameData.rank}
+          totalPlayers={gameData.totalPlayers}
+          visible={isRevealed}
+          reducedMotion={reducedMotion}
+        />
+
+        {/* Divider */}
+        {phase === 'complete' && <View style={styles.divider} />}
+
+        {/* Share Button */}
+        <ShareButton
+          visible={phase === 'complete'}
+          onPress={handleShare}
+          reducedMotion={reducedMotion}
+        />
+
+        {/* Tagline */}
+        {phase === 'complete' && (
+          <Animated.Text
+            style={[styles.tagline, taglineStyle]}
+            accessibilityLabel="Plays on Matiks"
+          >
+            Plays on Matiks
+          </Animated.Text>
         )}
-      </View>
-
-      {/* === Combo Streak === */}
-      <ComboStreakBadge
-        streak={gameData.comboStreak}
-        visible={isRevealed}
-        reducedMotion={reducedMotion}
-      />
-
-      {/* === Rank Reveal === */}
-      <RankReveal
-        rank={gameData.rank}
-        totalPlayers={gameData.totalPlayers}
-        visible={isRevealed}
-        reducedMotion={reducedMotion}
-      />
-
-      {/* === Share Button === */}
-      <ShareButton
-        visible={phase === 'complete'}
-        onPress={handleShare}
-        reducedMotion={reducedMotion}
-      />
-
-      {/* === Tagline === */}
-      {phase === 'complete' && (
-        <Animated.Text style={[styles.tagline, taglineStyle]}>
-          Plays on Matiks
-        </Animated.Text>
-      )}
+      </ScrollView>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  screen: {
+  root: {
     flex: 1,
     backgroundColor: Colors.bgDeep,
-    paddingHorizontal: Spacing.lg,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
     alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
   },
   header: {
     alignItems: 'center',
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
   },
   gameOverLabel: {
     color: Colors.neonCyan,
     fontSize: FontSize.tiny,
     fontWeight: FontWeight.bold,
     letterSpacing: 8,
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
   },
   playerRow: {
     flexDirection: 'row',
@@ -295,8 +297,14 @@ const styles = StyleSheet.create({
   scoreArea: {
     alignItems: 'center',
     justifyContent: 'center',
+    marginVertical: Spacing.xs,
+    width: '100%',
+  },
+  divider: {
+    width: '50%',
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.cardBorder,
     marginVertical: Spacing.sm,
-    minHeight: 120,
   },
   tagline: {
     color: Colors.textMuted,

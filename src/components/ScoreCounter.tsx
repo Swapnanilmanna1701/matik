@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
   },
   score: {
     color: Colors.textPrimary,
-    fontSize: FontSize.mega,
+    fontSize: FontSize.hero,
     fontWeight: FontWeight.black,
     textAlign: 'center',
     padding: 0,

@@ -196,7 +196,7 @@ export const ComboStreakBadge: React.FC<ComboStreakBadgeProps> = ({
 const styles = StyleSheet.create({
   wrapper: {
     alignSelf: 'center',
-    marginVertical: Spacing.md,
+    marginVertical: Spacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
