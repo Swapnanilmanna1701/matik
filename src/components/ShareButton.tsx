@@ -1,16 +1,10 @@
 /**
- * ShareButton — "Share Result" CTA with:
- *   1. Looping shimmer/glint via animated translateX
- *   2. Press: scale-down → scale-up with haptic feedback
- *
- * Production hardening:
- *   - cancelAnimation() on all shared values at unmount
- *   - Haptics wrapped in try/catch (fails gracefully on web/simulator)
- *   - useCallback on all handlers to prevent re-renders
- *   - Accessibility label + role on Pressable
- *   - Cross-platform shadow via boxShadow helper
- *   - Shimmer width derived from layout measurement
- *   - Reduced-motion support
+ * ShareButton — Futuristic CTA with:
+ *   1. Animated neon border that pulses between cyan and purple
+ *   2. Diagonal holographic shimmer sweep on loop
+ *   3. Press: scale-down → scale-up + haptic + brief color flash
+ *   4. Entry: dramatic slide-up with rotation
+ *   5. Glassmorphism card effect
  */
 
 import React, { useEffect, useCallback, useState } from 'react';
@@ -21,11 +15,15 @@ import Animated, {
   withRepeat,
   withTiming,
   withSpring,
+  withDelay,
+  withSequence,
   cancelAnimation,
   Easing,
+  interpolate,
+  interpolateColor,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { Colors, FontSize, FontWeight, Spacing, boxShadow, getAnimConfig } from '../constants/theme';
+import { Colors, FontSize, FontWeight, Spacing, neonGlow, getAnimConfig } from '../constants/theme';
 
 interface ShareButtonProps {
   visible: boolean;
@@ -43,9 +41,11 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
   const shimmerX = useSharedValue(-1);
   const pressScale = useSharedValue(1);
   const entryOpacity = useSharedValue(0);
-  const entryTranslateY = useSharedValue(30);
+  const entryTranslateY = useSharedValue(40);
+  const entryRotate = useSharedValue(3);
+  const borderColor = useSharedValue(0);
+  const flashOpacity = useSharedValue(0);
 
-  // Measure button width so shimmer covers full surface
   const [buttonWidth, setButtonWidth] = useState(300);
 
   const handleLayout = useCallback((e: LayoutChangeEvent) => {
@@ -55,21 +55,33 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
   useEffect(() => {
     if (!visible) return;
 
+    // Entry animation
     entryOpacity.value = withTiming(1, {
-      duration: reducedMotion ? 50 : 400,
+      duration: reducedMotion ? 50 : 500,
       easing: Easing.out(Easing.cubic),
     });
-    entryTranslateY.value = withSpring(0, { damping: 14, stiffness: 100 });
+    entryTranslateY.value = withSpring(0, { damping: 12, stiffness: 80 });
+    entryRotate.value = withSpring(0, { damping: 10, stiffness: 120 });
 
-    // Only run shimmer loop if not reduced motion
-    if (config.shimmerCycleDuration > 0) {
-      shimmerX.value = withRepeat(
-        withTiming(1, {
-          duration: config.shimmerCycleDuration,
-          easing: Easing.inOut(Easing.ease),
-        }),
+    if (!reducedMotion) {
+      // Shimmer loop
+      shimmerX.value = withDelay(
+        300,
+        withRepeat(
+          withTiming(1, {
+            duration: config.shimmerCycleDuration,
+            easing: Easing.inOut(Easing.ease),
+          }),
+          -1,
+          false
+        )
+      );
+
+      // Border color cycling: cyan → purple → cyan
+      borderColor.value = withRepeat(
+        withTiming(1, { duration: 3000, easing: Easing.inOut(Easing.sin) }),
         -1,
-        false
+        true
       );
     }
 
@@ -78,23 +90,27 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
       cancelAnimation(pressScale);
       cancelAnimation(entryOpacity);
       cancelAnimation(entryTranslateY);
+      cancelAnimation(entryRotate);
+      cancelAnimation(borderColor);
+      cancelAnimation(flashOpacity);
     };
-  }, [visible, shimmerX, pressScale, entryOpacity, entryTranslateY, config, reducedMotion]);
+  }, [visible, shimmerX, pressScale, entryOpacity, entryTranslateY, entryRotate,
+      borderColor, flashOpacity, config, reducedMotion]);
 
   const handlePressIn = useCallback(() => {
-    pressScale.value = withSpring(0.92, config.pressFeedbackSpring);
-  }, [pressScale, config]);
+    pressScale.value = withSpring(0.93, config.pressFeedbackSpring);
+    flashOpacity.value = withTiming(0.15, { duration: 50 });
+  }, [pressScale, flashOpacity, config]);
 
   const handlePressOut = useCallback(() => {
     pressScale.value = withSpring(1.0, config.pressFeedbackSpring);
-  }, [pressScale, config]);
+    flashOpacity.value = withTiming(0, { duration: 200 });
+  }, [pressScale, flashOpacity, config]);
 
   const handlePress = useCallback(async () => {
     try {
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {
-      // Haptics not supported (web, simulator, some devices) — fail silently
-    }
+    } catch {}
     onPress?.();
   }, [onPress]);
 
@@ -102,15 +118,28 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
     transform: [
       { scale: pressScale.value },
       { translateY: entryTranslateY.value },
+      { rotate: `${entryRotate.value}deg` },
     ],
     opacity: entryOpacity.value,
   }));
 
   const shimmerStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: shimmerX.value * (buttonWidth * 0.8) },
+      { translateX: shimmerX.value * (buttonWidth * 0.9) },
       { rotate: '20deg' },
     ],
+  }));
+
+  const borderStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(
+      borderColor.value,
+      [0, 0.5, 1],
+      [Colors.neonCyan, Colors.neonPurple, Colors.neonCyan]
+    ),
+  }));
+
+  const flashStyle = useAnimatedStyle(() => ({
+    opacity: flashOpacity.value,
   }));
 
   if (!visible) return null;
@@ -124,10 +153,14 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
         style={styles.pressable}
         accessibilityRole="button"
         accessibilityLabel="Share your game result"
-        accessibilityHint="Opens the share dialog to share your score"
+        accessibilityHint="Opens the share dialog"
       >
-        <View style={styles.button} onLayout={handleLayout}>
+        <Animated.View style={[styles.button, borderStyle]} onLayout={handleLayout}>
+          {/* Shimmer overlay */}
           <Animated.View style={[styles.shimmer, shimmerStyle]} />
+          {/* Press flash overlay */}
+          <Animated.View style={[styles.flash, flashStyle]} />
+
           <Text
             style={styles.icon}
             importantForAccessibility="no"
@@ -136,7 +169,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
             🏆
           </Text>
           <Text style={styles.label}>Share Result</Text>
-        </View>
+        </Animated.View>
       </Pressable>
     </Animated.View>
   );
@@ -149,36 +182,40 @@ const styles = StyleSheet.create({
     width: '80%',
   },
   pressable: {
-    borderRadius: 16,
+    borderRadius: 18,
     overflow: 'hidden',
   },
   button: {
-    backgroundColor: Colors.primary,
-    borderRadius: 16,
-    paddingVertical: Spacing.md + 2,
+    backgroundColor: Colors.bgCard,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    paddingVertical: Spacing.md + 4,
     paddingHorizontal: Spacing.xl,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    ...boxShadow(Colors.primary, 4, 16, 0.4, 8),
+    ...neonGlow(Colors.neonCyan, 0.4),
   },
   shimmer: {
     position: 'absolute',
     top: -30,
     bottom: -30,
-    width: 40,
-    backgroundColor: Colors.shimmer,
-    opacity: 0.5,
+    width: 45,
+    backgroundColor: 'rgba(0, 240, 255, 0.12)',
+  },
+  flash: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: Colors.neonCyan,
   },
   icon: {
-    fontSize: 20,
+    fontSize: 22,
     marginRight: Spacing.sm,
   },
   label: {
     color: Colors.textPrimary,
     fontSize: FontSize.body + 2,
     fontWeight: FontWeight.bold,
-    letterSpacing: 0.5,
+    letterSpacing: 1,
   },
 });

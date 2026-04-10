@@ -1,21 +1,27 @@
 /**
- * ScoreRevealScreen — Post-game score reveal screen for Matiks.
+ * ScoreRevealScreen — Futuristic post-game score reveal for Matiks.
  *
- * Orchestrates the animation sequence:
- *   1. Header fades in (player name + "GAME OVER")
- *   2. ScoreCounter ticks up with overshoot
- *   3. On count complete → confetti + combo badge + rank reveal (staggered)
- *   4. ShareButton shimmers in
+ * Animation sequence:
+ *   Phase 1 (idle → counting):
+ *     - Aurora background starts breathing
+ *     - Floating particles drift in
+ *     - Avatar with orbiting ring scales in
+ *     - "GAME OVER" fades in with neon glow
  *
- * Production hardening:
- *   - Safe area insets (notch, home indicator, status bar)
- *   - Timer cleanup via useRef to prevent post-unmount setState
- *   - cancelAnimation on header shared values
- *   - Reduced-motion support (useReducedMotion from Reanimated)
- *   - Android-safe StatusBar (translucent + transparent)
- *   - Accessibility roles and labels throughout
- *   - Props-driven via GameResult type (no hardcoded data in production)
- *   - Removed console.log (gated behind __DEV__)
+ *   Phase 2 (counting):
+ *     - Glow ring activates behind score area
+ *     - Score counter ticks up with neon text glow ramping
+ *     - Numbers accelerate, then screen shakes on landing
+ *
+ *   Phase 3 (reveal):
+ *     - Burst flash on glow ring
+ *     - Confetti particle explosion (Skia on native)
+ *     - Combo streak badge bounces in with shockwave
+ *     - Rank card slides up with holographic shimmer
+ *
+ *   Phase 4 (complete):
+ *     - Share button rotates in with neon border cycling
+ *     - "Plays on Matiks" tagline fades in
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,9 +32,15 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   withTiming,
+  withDelay,
+  withSpring,
   cancelAnimation,
   Easing,
 } from 'react-native-reanimated';
+import { AuroraBackground } from './AuroraBackground';
+import { FloatingParticles } from './FloatingParticles';
+import { GlowRing } from './GlowRing';
+import { AvatarRing } from './AvatarRing';
 import { ScoreCounter } from './ScoreCounter';
 import { ComboStreakBadge } from './ComboStreakBadge';
 import { RankReveal } from './RankReveal';
@@ -37,7 +49,6 @@ import { ConfettiCanvas } from './Confetti';
 import { Colors, FontSize, FontWeight, Spacing } from '../constants/theme';
 import type { GameResult } from '../types';
 
-// ── Default mock data (used when no props provided — dev/demo only) ─────
 const DEFAULT_GAME_DATA: GameResult = {
   playerName: 'Swapnanil',
   playerInitial: 'S',
@@ -50,9 +61,7 @@ const DEFAULT_GAME_DATA: GameResult = {
 type AnimationPhase = 'idle' | 'counting' | 'reveal' | 'complete';
 
 interface ScoreRevealScreenProps {
-  /** Game result data. Falls back to demo data in dev. */
   gameData?: GameResult;
-  /** Called when the user taps "Share Result" */
   onShare?: () => void;
 }
 
@@ -65,7 +74,6 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
 
   const [phase, setPhase] = useState<AnimationPhase>('idle');
 
-  // Ref-based timer cleanup to prevent post-unmount setState
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const addTimer = useCallback((fn: () => void, ms: number) => {
     const id = setTimeout(fn, ms);
@@ -73,60 +81,100 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
     return id;
   }, []);
 
-  // Clear all timers on unmount
   useEffect(() => {
-    return () => {
-      timers.current.forEach(clearTimeout);
-    };
+    return () => { timers.current.forEach(clearTimeout); };
   }, []);
 
-  // Header entry animation
+  // Header animations
   const headerOpacity = useSharedValue(0);
-  const headerTranslateY = useSharedValue(-20);
+  const headerTranslateY = useSharedValue(-30);
+  const gameOverGlow = useSharedValue(0);
+
+  // Tagline
+  const taglineOpacity = useSharedValue(0);
+  const taglineTranslateY = useSharedValue(20);
 
   useEffect(() => {
-    headerOpacity.value = withTiming(1, {
-      duration: reducedMotion ? 50 : 600,
-      easing: Easing.out(Easing.cubic),
-    });
-    headerTranslateY.value = withTiming(0, {
-      duration: reducedMotion ? 50 : 600,
-      easing: Easing.out(Easing.cubic),
-    });
+    // Header fade + slide
+    headerOpacity.value = withDelay(
+      200,
+      withTiming(1, { duration: reducedMotion ? 50 : 800, easing: Easing.out(Easing.cubic) })
+    );
+    headerTranslateY.value = withDelay(
+      200,
+      withSpring(0, { damping: 14, stiffness: 80 })
+    );
 
-    addTimer(() => setPhase('counting'), reducedMotion ? 50 : 400);
+    // "GAME OVER" neon glow ramps up
+    gameOverGlow.value = withDelay(
+      400,
+      withTiming(1, { duration: reducedMotion ? 50 : 1200, easing: Easing.out(Easing.cubic) })
+    );
+
+    // Begin counting after entrance settles
+    addTimer(() => setPhase('counting'), reducedMotion ? 100 : 1000);
 
     return () => {
       cancelAnimation(headerOpacity);
       cancelAnimation(headerTranslateY);
+      cancelAnimation(gameOverGlow);
     };
-  }, [headerOpacity, headerTranslateY, addTimer, reducedMotion]);
+  }, [headerOpacity, headerTranslateY, gameOverGlow, addTimer, reducedMotion]);
 
   const handleScoreCountComplete = useCallback(() => {
     setPhase('reveal');
-    addTimer(() => setPhase('complete'), reducedMotion ? 50 : 600);
+    addTimer(() => setPhase('complete'), reducedMotion ? 50 : 800);
   }, [addTimer, reducedMotion]);
 
   const handleShare = useCallback(() => {
-    if (__DEV__) {
-      console.log('[ScoreReveal] Share pressed');
-    }
+    if (__DEV__) console.log('[ScoreReveal] Share pressed');
     onShare?.();
   }, [onShare]);
+
+  // Tagline entrance when complete
+  useEffect(() => {
+    if (phase !== 'complete') return;
+    taglineOpacity.value = withDelay(
+      400,
+      withTiming(1, { duration: 600, easing: Easing.out(Easing.cubic) })
+    );
+    taglineTranslateY.value = withDelay(
+      400,
+      withSpring(0, { damping: 14, stiffness: 80 })
+    );
+
+    return () => {
+      cancelAnimation(taglineOpacity);
+      cancelAnimation(taglineTranslateY);
+    };
+  }, [phase, taglineOpacity, taglineTranslateY]);
 
   const headerStyle = useAnimatedStyle(() => ({
     opacity: headerOpacity.value,
     transform: [{ translateY: headerTranslateY.value }],
   }));
 
+  const gameOverGlowStyle = useAnimatedStyle(() => ({
+    textShadowColor: Colors.neonCyan,
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: gameOverGlow.value * 12,
+    opacity: 0.4 + gameOverGlow.value * 0.6,
+  }));
+
+  const taglineStyle = useAnimatedStyle(() => ({
+    opacity: taglineOpacity.value,
+    transform: [{ translateY: taglineTranslateY.value }],
+  }));
+
   const isRevealed = phase === 'reveal' || phase === 'complete';
+  const isCounting = phase === 'counting' || isRevealed;
 
   return (
     <View
       style={[
         styles.screen,
         {
-          paddingTop: insets.top + Spacing.md,
+          paddingTop: insets.top + Spacing.sm,
           paddingBottom: insets.bottom + Spacing.md,
         },
       ]}
@@ -139,48 +187,51 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
         translucent={Platform.OS === 'android'}
       />
 
-      {/* Confetti overlay */}
+      {/* === Background layers === */}
+      <AuroraBackground />
+      <FloatingParticles />
+
+      {/* === Confetti overlay === */}
       <ConfettiCanvas active={isRevealed} />
 
-      {/* Header */}
+      {/* === Header === */}
       <Animated.View style={[styles.header, headerStyle]}>
-        <Text
-          style={styles.gameOverLabel}
+        <Animated.Text
+          style={[styles.gameOverLabel, gameOverGlowStyle]}
           accessibilityRole="header"
         >
           GAME OVER
-        </Text>
-        <View
-          style={styles.playerRow}
-          accessible
-          accessibilityLabel={`Player: ${gameData.playerName}`}
-        >
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {gameData.playerInitial}
-            </Text>
+        </Animated.Text>
+
+        <View style={styles.playerRow}>
+          <AvatarRing initial={gameData.playerInitial} visible={phase !== 'idle'} />
+          <View style={styles.playerInfo}>
+            <Text style={styles.playerName}>{gameData.playerName}</Text>
+            <Text style={styles.playerSubtitle}>Math Duel Champion</Text>
           </View>
-          <Text style={styles.playerName}>{gameData.playerName}</Text>
         </View>
       </Animated.View>
 
-      {/* Score Counter */}
-      {phase !== 'idle' && (
-        <ScoreCounter
-          targetScore={gameData.finalScore}
-          onCountComplete={handleScoreCountComplete}
-          reducedMotion={reducedMotion}
-        />
-      )}
+      {/* === Score area with glow ring === */}
+      <View style={styles.scoreArea}>
+        <GlowRing active={isCounting} burst={isRevealed} />
+        {isCounting && (
+          <ScoreCounter
+            targetScore={gameData.finalScore}
+            onCountComplete={handleScoreCountComplete}
+            reducedMotion={reducedMotion}
+          />
+        )}
+      </View>
 
-      {/* Combo Streak Badge */}
+      {/* === Combo Streak === */}
       <ComboStreakBadge
         streak={gameData.comboStreak}
         visible={isRevealed}
         reducedMotion={reducedMotion}
       />
 
-      {/* Rank Reveal */}
+      {/* === Rank Reveal === */}
       <RankReveal
         rank={gameData.rank}
         totalPlayers={gameData.totalPlayers}
@@ -188,22 +239,16 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
         reducedMotion={reducedMotion}
       />
 
-      {/* Divider */}
-      {phase === 'complete' && <View style={styles.divider} />}
-
-      {/* Share Button */}
+      {/* === Share Button === */}
       <ShareButton
         visible={phase === 'complete'}
         onPress={handleShare}
         reducedMotion={reducedMotion}
       />
 
-      {/* Footer tagline */}
+      {/* === Tagline === */}
       {phase === 'complete' && (
-        <Animated.Text
-          style={styles.tagline}
-          accessibilityLabel="Plays on Matiks"
-        >
+        <Animated.Text style={[styles.tagline, taglineStyle]}>
           Plays on Matiks
         </Animated.Text>
       )}
@@ -214,55 +259,50 @@ export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: Colors.bgDark,
+    backgroundColor: Colors.bgDeep,
     paddingHorizontal: Spacing.lg,
     alignItems: 'center',
   },
   header: {
     alignItems: 'center',
-    marginBottom: Spacing.xl,
+    marginBottom: Spacing.lg,
   },
   gameOverLabel: {
-    color: Colors.textMuted,
-    fontSize: FontSize.caption,
-    fontWeight: FontWeight.semibold,
-    letterSpacing: 4,
-    marginBottom: Spacing.md,
+    color: Colors.neonCyan,
+    fontSize: FontSize.tiny,
+    fontWeight: FontWeight.bold,
+    letterSpacing: 8,
+    marginBottom: Spacing.lg,
   },
   playerRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: Spacing.sm,
-  },
-  avatarText: {
-    color: Colors.textPrimary,
-    fontSize: FontSize.body,
-    fontWeight: FontWeight.bold,
+  playerInfo: {
+    marginLeft: Spacing.md,
   },
   playerName: {
     color: Colors.textPrimary,
     fontSize: FontSize.subtitle,
     fontWeight: FontWeight.bold,
   },
-  divider: {
-    width: '60%',
-    height: 1,
-    backgroundColor: Colors.cardBorder,
+  playerSubtitle: {
+    color: Colors.textSecondary,
+    fontSize: FontSize.caption,
+    fontWeight: FontWeight.medium,
+    marginTop: 2,
+  },
+  scoreArea: {
+    alignItems: 'center',
+    justifyContent: 'center',
     marginVertical: Spacing.sm,
+    minHeight: 120,
   },
   tagline: {
     color: Colors.textMuted,
     fontSize: FontSize.caption,
     fontWeight: FontWeight.medium,
-    marginTop: Spacing.xl,
-    letterSpacing: 1,
+    marginTop: Spacing.lg,
+    letterSpacing: 2,
   },
 });

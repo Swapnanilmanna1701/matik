@@ -1,46 +1,67 @@
 /**
- * Matiks Score Reveal — Design Tokens & Theme Constants
+ * Matiks Score Reveal — Futuristic Design Tokens
  *
- * Centralized theming so every component stays visually consistent.
- * Includes responsive font scaling, platform-aware shadows, and
- * animation configs that respect reduced-motion preferences.
+ * Neon/cyberpunk palette with pulsing glows, aurora gradients,
+ * responsive scaling, and reduced-motion configs.
  */
 
 import { Dimensions, PixelRatio, Platform } from 'react-native';
 
-// ── Responsive Scaling ──────────────────────────────────────────────────
-const { width: SCREEN_W } = Dimensions.get('window');
-const BASE_WIDTH = 375; // iPhone 11 Pro baseline
+const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+const BASE_WIDTH = 375;
 const scale = (size: number) =>
   PixelRatio.roundToNearestPixel(size * (SCREEN_W / BASE_WIDTH));
 
-// ── Colors ──────────────────────────────────────────────────────────────
+// ── Neon / Cyberpunk Palette ────────────────────────────────────────────
 export const Colors = {
-  bgDark: '#0B0D1A',
-  bgMid: '#141729',
+  // Deep space backgrounds
+  bgDeep: '#04060F',
+  bgDark: '#080C1A',
+  bgMid: '#0E1428',
+  bgCard: 'rgba(14, 20, 40, 0.85)',
 
-  primary: '#6C63FF',
-  primaryLight: '#8B83FF',
-  gold: '#FFD700',
-  goldDark: '#C5A200',
+  // Neon accents
+  neonCyan: '#00F0FF',
+  neonCyanDim: 'rgba(0, 240, 255, 0.15)',
+  neonPurple: '#BF5AF2',
+  neonPurpleDim: 'rgba(191, 90, 242, 0.15)',
+  neonPink: '#FF2D87',
+  neonPinkDim: 'rgba(255, 45, 135, 0.12)',
+  neonGold: '#FFD60A',
+  neonGoldDim: 'rgba(255, 214, 10, 0.15)',
+  neonGreen: '#30D158',
+
+  // Flame / streak
   flame: '#FF6B35',
-  flameDark: '#CC4A1A',
+  flameBright: '#FF9500',
+  flameGlow: 'rgba(255, 107, 53, 0.4)',
 
+  // Text
   textPrimary: '#FFFFFF',
-  textSecondary: '#A0A3BD',
-  textMuted: '#5A5D7A',
+  textSecondary: '#8E8EA0',
+  textMuted: '#4A4A5A',
 
-  cardBg: 'rgba(255,255,255,0.06)',
-  cardBorder: 'rgba(255,255,255,0.10)',
-  shimmer: 'rgba(255,255,255,0.35)',
+  // UI surfaces
+  cardBg: 'rgba(255, 255, 255, 0.04)',
+  cardBorder: 'rgba(255, 255, 255, 0.08)',
+  glassHighlight: 'rgba(255, 255, 255, 0.06)',
+  shimmer: 'rgba(255, 255, 255, 0.25)',
 
-  /** Error boundary fallback */
-  error: '#FF4444',
+  // Error
+  error: '#FF453A',
 
-  confetti: ['#FFD700', '#FF6B35', '#6C63FF', '#00E5A0', '#FF4081', '#00BFFF'],
+  // Aurora gradient stops
+  aurora: ['#04060F', '#0E1428', '#1A0E3A', '#0E1428', '#04060F'],
+  auroraAccent: ['rgba(0,240,255,0.08)', 'rgba(191,90,242,0.06)', 'rgba(255,45,135,0.04)'],
+
+  // Confetti
+  confetti: ['#00F0FF', '#BF5AF2', '#FF2D87', '#FFD60A', '#30D158', '#FF9500'],
+
+  // Glow ring
+  glowCyan: 'rgba(0, 240, 255, 0.35)',
+  glowPurple: 'rgba(191, 90, 242, 0.25)',
 } as const;
 
-// ── Spacing ─────────────────────────────────────────────────────────────
 export const Spacing = {
   xs: 4,
   sm: 8,
@@ -50,13 +71,14 @@ export const Spacing = {
   xxl: 48,
 } as const;
 
-// ── Typography ──────────────────────────────────────────────────────────
 export const FontSize = {
+  tiny: scale(10),
   caption: scale(12),
   body: scale(16),
   subtitle: scale(20),
   title: scale(28),
-  hero: scale(58),
+  hero: scale(62),
+  mega: scale(72),
 } as const;
 
 export const FontWeight = {
@@ -67,11 +89,12 @@ export const FontWeight = {
   black: '900',
 } as const;
 
+export const Screen = {
+  width: SCREEN_W,
+  height: SCREEN_H,
+} as const;
+
 // ── Platform-Aware Shadows ──────────────────────────────────────────────
-/**
- * Returns cross-platform shadow styles.
- * iOS uses shadow* props; Android uses elevation.
- */
 export function boxShadow(
   color: string,
   offsetY: number,
@@ -86,9 +109,7 @@ export function boxShadow(
       shadowOpacity: opacity,
       shadowRadius: radius,
     },
-    android: {
-      elevation,
-    },
+    android: { elevation },
     default: {
       shadowColor: color,
       shadowOffset: { width: 0, height: offsetY },
@@ -98,45 +119,69 @@ export function boxShadow(
   });
 }
 
+/** Neon glow shadow — strong colored glow for futuristic look */
+export function neonGlow(color: string, intensity: number = 1) {
+  const radius = 20 * intensity;
+  return Platform.select({
+    ios: {
+      shadowColor: color,
+      shadowOffset: { width: 0, height: 0 },
+      shadowOpacity: 0.8 * intensity,
+      shadowRadius: radius,
+    },
+    android: { elevation: Math.round(12 * intensity) },
+    default: {
+      shadowColor: color,
+      shadowOffset: { width: 0, height: 0 },
+      shadowOpacity: 0.8 * intensity,
+      shadowRadius: radius,
+    },
+  });
+}
+
 // ── Animation Config ────────────────────────────────────────────────────
-
-/**
- * Returns animation durations. When `reducedMotion` is true, all durations
- * collapse to near-instant so the UI still responds but without vestibular
- * discomfort. Spring configs get critically damped.
- */
 export function getAnimConfig(reducedMotion: boolean) {
-  const instant = reducedMotion;
-
+  const rm = reducedMotion;
   return {
-    scoreCountDuration: instant ? 50 : 2000,
-
-    scoreOvershootSpring: instant
+    // Score counter
+    scoreCountDuration: rm ? 50 : 2400,
+    scoreOvershootSpring: rm
       ? { damping: 100, stiffness: 300, mass: 1 }
-      : { damping: 12, stiffness: 120, mass: 0.8 },
+      : { damping: 10, stiffness: 100, mass: 0.7 },
 
-    comboBounceSpring: instant
+    // Glow ring pulse
+    glowPulseDuration: rm ? 0 : 1500,
+
+    // Combo badge
+    comboBounceSpring: rm
       ? { damping: 100, stiffness: 300, mass: 1 }
-      : { damping: 8, stiffness: 180, mass: 0.6 },
+      : { damping: 6, stiffness: 200, mass: 0.5 },
+    flamePulseDuration: rm ? 0 : 700,
+    shockwaveDuration: rm ? 0 : 800,
 
-    flamePulseDuration: instant ? 0 : 800,
-
-    rankSlideSpring: instant
+    // Rank reveal
+    rankSlideSpring: rm
       ? { damping: 100, stiffness: 300, mass: 1 }
-      : { damping: 14, stiffness: 100, mass: 1 },
+      : { damping: 12, stiffness: 80, mass: 1 },
+    rankStaggerDelay: rm ? 0 : 300,
 
-    rankStaggerDelay: instant ? 0 : 200,
-
-    shimmerCycleDuration: instant ? 0 : 2000,
-
-    pressFeedbackSpring: instant
+    // Share button
+    shimmerCycleDuration: rm ? 0 : 2500,
+    pressFeedbackSpring: rm
       ? { damping: 100, stiffness: 300, mass: 1 }
-      : { damping: 10, stiffness: 300, mass: 0.5 },
+      : { damping: 8, stiffness: 350, mass: 0.4 },
 
-    confettiCount: instant ? 0 : 60,
-    confettiBurstDuration: instant ? 0 : 2500,
+    // Confetti
+    confettiCount: rm ? 0 : 80,
+    confettiBurstDuration: rm ? 0 : 3000,
+
+    // Ambient particles
+    particleCount: rm ? 0 : 25,
+
+    // Screen shake
+    shakeDuration: rm ? 0 : 400,
+    shakeIntensity: rm ? 0 : 6,
   } as const;
 }
 
-/** Static fallback for module-level usage (non-reduced-motion) */
 export const AnimConfig = getAnimConfig(false);
