@@ -1,20 +1,13 @@
-import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+/**
+ * Matiks — Animated Score Reveal & Combo Streak UI
+ *
+ * Entry point: renders the ScoreRevealScreen as the root view.
+ * Reanimated 3 is configured via babel.config.js plugin.
+ */
+
+import React from 'react';
+import { ScoreRevealScreen } from './src/components/ScoreRevealScreen';
 
 export default function App() {
-  return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
-  );
+  return <ScoreRevealScreen />;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
