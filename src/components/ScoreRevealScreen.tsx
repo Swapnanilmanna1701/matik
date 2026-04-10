@@ -1,28 +1,32 @@
 /**
- * ScoreRevealScreen — The main post-game score reveal screen for Matiks.
+ * ScoreRevealScreen — Post-game score reveal screen for Matiks.
  *
  * Orchestrates the animation sequence:
- *   1. Background fades in
- *   2. Player avatar/name appears
- *   3. ScoreCounter ticks up 0 → 2840 with overshoot
- *   4. On score count complete:
- *      a. Confetti particle burst (Skia)
- *      b. ComboStreakBadge bounces in
- *      c. RankReveal slides up (200ms stagger)
- *   5. ShareButton shimmers in
+ *   1. Header fades in (player name + "GAME OVER")
+ *   2. ScoreCounter ticks up with overshoot
+ *   3. On count complete → confetti + combo badge + rank reveal (staggered)
+ *   4. ShareButton shimmers in
  *
- * State management uses a single `phase` flag to sequence animations
- * without coupling component internals. Each child listens to its
- * `visible` prop, which is derived from the current phase.
+ * Production hardening:
+ *   - Safe area insets (notch, home indicator, status bar)
+ *   - Timer cleanup via useRef to prevent post-unmount setState
+ *   - cancelAnimation on header shared values
+ *   - Reduced-motion support (useReducedMotion from Reanimated)
+ *   - Android-safe StatusBar (translucent + transparent)
+ *   - Accessibility roles and labels throughout
+ *   - Props-driven via GameResult type (no hardcoded data in production)
+ *   - Removed console.log (gated behind __DEV__)
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, View, StatusBar } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text, View, Platform, StatusBar } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
+  useReducedMotion,
   withTiming,
-  withDelay,
+  cancelAnimation,
   Easing,
 } from 'react-native-reanimated';
 import { ScoreCounter } from './ScoreCounter';
@@ -31,55 +35,84 @@ import { RankReveal } from './RankReveal';
 import { ShareButton } from './ShareButton';
 import { ConfettiCanvas } from './Confetti';
 import { Colors, FontSize, FontWeight, Spacing } from '../constants/theme';
+import type { GameResult } from '../types';
 
-// ── Mock Game Data ──────────────────────────────────────────────────────
-const GAME_DATA = {
+// ── Default mock data (used when no props provided — dev/demo only) ─────
+const DEFAULT_GAME_DATA: GameResult = {
   playerName: 'Swapnanil',
   playerInitial: 'S',
   finalScore: 2840,
   comboStreak: 7,
   rank: 3,
   totalPlayers: 1200,
-} as const;
+};
 
 type AnimationPhase = 'idle' | 'counting' | 'reveal' | 'complete';
 
-export const ScoreRevealScreen: React.FC = () => {
+interface ScoreRevealScreenProps {
+  /** Game result data. Falls back to demo data in dev. */
+  gameData?: GameResult;
+  /** Called when the user taps "Share Result" */
+  onShare?: () => void;
+}
+
+export const ScoreRevealScreen: React.FC<ScoreRevealScreenProps> = ({
+  gameData = DEFAULT_GAME_DATA,
+  onShare,
+}) => {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
+
   const [phase, setPhase] = useState<AnimationPhase>('idle');
 
-  // Background / header entry
+  // Ref-based timer cleanup to prevent post-unmount setState
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const addTimer = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(fn, ms);
+    timers.current.push(id);
+    return id;
+  }, []);
+
+  // Clear all timers on unmount
+  useEffect(() => {
+    return () => {
+      timers.current.forEach(clearTimeout);
+    };
+  }, []);
+
+  // Header entry animation
   const headerOpacity = useSharedValue(0);
   const headerTranslateY = useSharedValue(-20);
 
-  // Kick off the animation sequence on mount
   useEffect(() => {
-    // Start header fade-in immediately
     headerOpacity.value = withTiming(1, {
-      duration: 600,
+      duration: reducedMotion ? 50 : 600,
       easing: Easing.out(Easing.cubic),
     });
     headerTranslateY.value = withTiming(0, {
-      duration: 600,
+      duration: reducedMotion ? 50 : 600,
       easing: Easing.out(Easing.cubic),
     });
 
-    // Begin score counting after header settles
-    const timer = setTimeout(() => setPhase('counting'), 400);
-    return () => clearTimeout(timer);
-  }, [headerOpacity, headerTranslateY]);
+    addTimer(() => setPhase('counting'), reducedMotion ? 50 : 400);
+
+    return () => {
+      cancelAnimation(headerOpacity);
+      cancelAnimation(headerTranslateY);
+    };
+  }, [headerOpacity, headerTranslateY, addTimer, reducedMotion]);
 
   const handleScoreCountComplete = useCallback(() => {
     setPhase('reveal');
-    // After a beat, mark everything as complete (enables share button)
-    const timer = setTimeout(() => setPhase('complete'), 600);
-    // Cleanup isn't critical here but good practice
-    return () => clearTimeout(timer);
-  }, []);
+    addTimer(() => setPhase('complete'), reducedMotion ? 50 : 600);
+  }, [addTimer, reducedMotion]);
 
   const handleShare = useCallback(() => {
-    // In production: trigger native share sheet
-    console.log('Share pressed — would open share sheet');
-  }, []);
+    if (__DEV__) {
+      console.log('[ScoreReveal] Share pressed');
+    }
+    onShare?.();
+  }, [onShare]);
 
   const headerStyle = useAnimatedStyle(() => ({
     opacity: headerOpacity.value,
@@ -89,42 +122,70 @@ export const ScoreRevealScreen: React.FC = () => {
   const isRevealed = phase === 'reveal' || phase === 'complete';
 
   return (
-    <View style={styles.screen}>
-      <StatusBar barStyle="light-content" />
+    <View
+      style={[
+        styles.screen,
+        {
+          paddingTop: insets.top + Spacing.md,
+          paddingBottom: insets.bottom + Spacing.md,
+        },
+      ]}
+      accessible
+      accessibilityLabel="Game over score reveal screen"
+    >
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="transparent"
+        translucent={Platform.OS === 'android'}
+      />
 
-      {/* Confetti layer (absolute overlay) */}
+      {/* Confetti overlay */}
       <ConfettiCanvas active={isRevealed} />
 
-      {/* Header: "Game Over" + player info */}
+      {/* Header */}
       <Animated.View style={[styles.header, headerStyle]}>
-        <Text style={styles.gameOverLabel}>GAME OVER</Text>
-        <View style={styles.playerRow}>
+        <Text
+          style={styles.gameOverLabel}
+          accessibilityRole="header"
+        >
+          GAME OVER
+        </Text>
+        <View
+          style={styles.playerRow}
+          accessible
+          accessibilityLabel={`Player: ${gameData.playerName}`}
+        >
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{GAME_DATA.playerInitial}</Text>
+            <Text style={styles.avatarText}>
+              {gameData.playerInitial}
+            </Text>
           </View>
-          <Text style={styles.playerName}>{GAME_DATA.playerName}</Text>
+          <Text style={styles.playerName}>{gameData.playerName}</Text>
         </View>
       </Animated.View>
 
       {/* Score Counter */}
       {phase !== 'idle' && (
         <ScoreCounter
-          targetScore={GAME_DATA.finalScore}
+          targetScore={gameData.finalScore}
           onCountComplete={handleScoreCountComplete}
+          reducedMotion={reducedMotion}
         />
       )}
 
       {/* Combo Streak Badge */}
       <ComboStreakBadge
-        streak={GAME_DATA.comboStreak}
+        streak={gameData.comboStreak}
         visible={isRevealed}
+        reducedMotion={reducedMotion}
       />
 
       {/* Rank Reveal */}
       <RankReveal
-        rank={GAME_DATA.rank}
-        totalPlayers={GAME_DATA.totalPlayers}
+        rank={gameData.rank}
+        totalPlayers={gameData.totalPlayers}
         visible={isRevealed}
+        reducedMotion={reducedMotion}
       />
 
       {/* Divider */}
@@ -134,11 +195,15 @@ export const ScoreRevealScreen: React.FC = () => {
       <ShareButton
         visible={phase === 'complete'}
         onPress={handleShare}
+        reducedMotion={reducedMotion}
       />
 
       {/* Footer tagline */}
       {phase === 'complete' && (
-        <Animated.Text style={styles.tagline}>
+        <Animated.Text
+          style={styles.tagline}
+          accessibilityLabel="Plays on Matiks"
+        >
           Plays on Matiks
         </Animated.Text>
       )}
@@ -150,7 +215,6 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: Colors.bgDark,
-    paddingTop: 60,
     paddingHorizontal: Spacing.lg,
     alignItems: 'center',
   },

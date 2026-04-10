@@ -1,14 +1,19 @@
 /**
- * ComboStreakBadge — "🔥 7 Combo Streak!" badge with:
- *   1. Entry: scale from 0 → 1.15 → 1.0 via withSequence + withSpring (bounce)
- *   2. Flame emoji: looping pulse (scale + opacity) using withRepeat + withSequence
+ * ComboStreakBadge — "🔥 7 Combo Streak!" with:
+ *   1. Entry: scale 0 → 1.15 → 1.0 via withSequence + withSpring
+ *   2. Flame: looping pulse (scale 1↔1.25, opacity 1↔0.6) via withRepeat
  *
- * The badge remains hidden until `visible` is true (triggered after score count).
- * All animations run on the UI thread.
+ * Production hardening:
+ *   - cancelAnimation() on all shared values at unmount
+ *   - Fixed double-bounce bug (withRepeat reverse + bidirectional sequence)
+ *   - Edge guard: don't render if streak <= 0
+ *   - Accessibility labels, decorative emoji hidden from screen readers
+ *   - Cross-platform shadow via boxShadow helper
+ *   - Reduced-motion support
  */
 
 import React, { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, Platform } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -17,26 +22,26 @@ import Animated, {
   withTiming,
   withRepeat,
   withDelay,
+  cancelAnimation,
   Easing,
 } from 'react-native-reanimated';
-import { Colors, FontSize, FontWeight, Spacing, AnimConfig } from '../constants/theme';
+import { Colors, FontSize, FontWeight, Spacing, boxShadow, getAnimConfig } from '../constants/theme';
 
 interface ComboStreakBadgeProps {
-  /** The combo streak count */
   streak: number;
-  /** Whether the badge should animate in */
   visible: boolean;
+  reducedMotion?: boolean;
 }
 
 export const ComboStreakBadge: React.FC<ComboStreakBadgeProps> = ({
   streak,
   visible,
+  reducedMotion = false,
 }) => {
-  // Badge entry animation
+  const config = getAnimConfig(reducedMotion);
+
   const badgeScale = useSharedValue(0);
   const badgeOpacity = useSharedValue(0);
-
-  // Flame pulse animation
   const flameScale = useSharedValue(1);
   const flameOpacity = useSharedValue(1);
 
@@ -46,51 +51,49 @@ export const ComboStreakBadge: React.FC<ComboStreakBadgeProps> = ({
     // Badge bounce entry: 0 → 1.15 → 1.0
     badgeOpacity.value = withTiming(1, { duration: 150 });
     badgeScale.value = withSequence(
-      // Quick spring to overshoot
-      withSpring(1.15, AnimConfig.comboBounceSpring),
-      // Settle to 1.0
+      withSpring(1.15, config.comboBounceSpring),
       withSpring(1.0, { damping: 14, stiffness: 200, mass: 0.5 })
     );
 
-    // Start flame pulse loop after a short delay (let badge land first)
-    const pulseDelay = 400; // ms after badge appears
+    // Skip flame pulse if reduced motion or flamePulseDuration === 0
+    if (config.flamePulseDuration > 0) {
+      const pulseDelay = 400;
+      const halfDur = config.flamePulseDuration / 2;
 
-    flameScale.value = withDelay(
-      pulseDelay,
-      withRepeat(
-        withSequence(
+      // Fixed: use withRepeat on a single withTiming (not bidirectional sequence)
+      // with reverse=true to ping-pong between 1.0 and 1.25
+      flameScale.value = withDelay(
+        pulseDelay,
+        withRepeat(
           withTiming(1.25, {
-            duration: AnimConfig.flamePulseDuration / 2,
+            duration: halfDur,
             easing: Easing.inOut(Easing.ease),
           }),
-          withTiming(1.0, {
-            duration: AnimConfig.flamePulseDuration / 2,
-            easing: Easing.inOut(Easing.ease),
-          })
-        ),
-        -1, // infinite repeats
-        true // reverse
-      )
-    );
+          -1,
+          true // reverse: ping-pong 1.0 ↔ 1.25
+        )
+      );
 
-    flameOpacity.value = withDelay(
-      pulseDelay,
-      withRepeat(
-        withSequence(
+      flameOpacity.value = withDelay(
+        pulseDelay,
+        withRepeat(
           withTiming(0.6, {
-            duration: AnimConfig.flamePulseDuration / 2,
+            duration: halfDur,
             easing: Easing.inOut(Easing.ease),
           }),
-          withTiming(1.0, {
-            duration: AnimConfig.flamePulseDuration / 2,
-            easing: Easing.inOut(Easing.ease),
-          })
-        ),
-        -1,
-        true
-      )
-    );
-  }, [visible, badgeScale, badgeOpacity, flameScale, flameOpacity]);
+          -1,
+          true // reverse: ping-pong 1.0 ↔ 0.6
+        )
+      );
+    }
+
+    return () => {
+      cancelAnimation(badgeScale);
+      cancelAnimation(badgeOpacity);
+      cancelAnimation(flameScale);
+      cancelAnimation(flameOpacity);
+    };
+  }, [visible, badgeScale, badgeOpacity, flameScale, flameOpacity, config, reducedMotion]);
 
   const badgeStyle = useAnimatedStyle(() => ({
     transform: [{ scale: badgeScale.value }],
@@ -102,9 +105,23 @@ export const ComboStreakBadge: React.FC<ComboStreakBadgeProps> = ({
     opacity: flameOpacity.value,
   }));
 
+  // Don't render if streak is invalid
+  if (streak <= 0) return null;
+
   return (
-    <Animated.View style={[styles.badge, badgeStyle]}>
-      <Animated.Text style={[styles.flame, flameStyle]}>🔥</Animated.Text>
+    <Animated.View
+      style={[styles.badge, badgeStyle]}
+      accessible
+      accessibilityLabel={`${streak} combo streak`}
+      accessibilityRole="text"
+    >
+      <Animated.Text
+        style={[styles.flame, flameStyle]}
+        importantForAccessibility="no"
+        accessibilityElementsHidden
+      >
+        🔥
+      </Animated.Text>
       <View style={styles.textContainer}>
         <Text style={styles.streakCount}>{streak}</Text>
         <Text style={styles.streakLabel}> Combo Streak!</Text>
@@ -125,12 +142,7 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.sm + 4,
     alignSelf: 'center',
     marginVertical: Spacing.md,
-    // Subtle shadow for depth
-    shadowColor: Colors.flame,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 8,
+    ...boxShadow(Colors.flame, 0, 12, 0.3, 8),
   },
   flame: {
     fontSize: 28,

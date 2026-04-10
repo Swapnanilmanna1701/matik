@@ -1,78 +1,102 @@
 /**
  * ShareButton — "Share Result" CTA with:
- *   1. A looping shimmer/glint effect across the button surface
- *   2. On press: scale-down → scale-up with haptic-like feedback
+ *   1. Looping shimmer/glint via animated translateX
+ *   2. Press: scale-down → scale-up with haptic feedback
  *
- * Shimmer is implemented as an animated translateX on a diagonal highlight
- * overlay, driven by withRepeat + withTiming on the UI thread.
- *
- * Press feedback uses withSequence(withSpring(0.92), withSpring(1.0))
- * plus expo-haptics for real device feedback.
+ * Production hardening:
+ *   - cancelAnimation() on all shared values at unmount
+ *   - Haptics wrapped in try/catch (fails gracefully on web/simulator)
+ *   - useCallback on all handlers to prevent re-renders
+ *   - Accessibility label + role on Pressable
+ *   - Cross-platform shadow via boxShadow helper
+ *   - Shimmer width derived from layout measurement
+ *   - Reduced-motion support
  */
 
-import React, { useEffect } from 'react';
-import { StyleSheet, Text, Pressable, View } from 'react-native';
+import React, { useEffect, useCallback, useState } from 'react';
+import { StyleSheet, Text, Pressable, View, LayoutChangeEvent } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withRepeat,
   withTiming,
-  withSequence,
   withSpring,
+  cancelAnimation,
   Easing,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { Colors, FontSize, FontWeight, Spacing, AnimConfig } from '../constants/theme';
+import { Colors, FontSize, FontWeight, Spacing, boxShadow, getAnimConfig } from '../constants/theme';
 
 interface ShareButtonProps {
-  /** Whether the button is visible / interactive */
   visible: boolean;
   onPress?: () => void;
+  reducedMotion?: boolean;
 }
 
 export const ShareButton: React.FC<ShareButtonProps> = ({
   visible,
   onPress,
+  reducedMotion = false,
 }) => {
-  // Shimmer position (-1 = fully left, 1 = fully right)
+  const config = getAnimConfig(reducedMotion);
+
   const shimmerX = useSharedValue(-1);
-  // Press feedback scale
   const pressScale = useSharedValue(1);
-  // Entry
   const entryOpacity = useSharedValue(0);
   const entryTranslateY = useSharedValue(30);
+
+  // Measure button width so shimmer covers full surface
+  const [buttonWidth, setButtonWidth] = useState(300);
+
+  const handleLayout = useCallback((e: LayoutChangeEvent) => {
+    setButtonWidth(e.nativeEvent.layout.width);
+  }, []);
 
   useEffect(() => {
     if (!visible) return;
 
-    // Entry animation
-    entryOpacity.value = withTiming(1, { duration: 400, easing: Easing.out(Easing.cubic) });
+    entryOpacity.value = withTiming(1, {
+      duration: reducedMotion ? 50 : 400,
+      easing: Easing.out(Easing.cubic),
+    });
     entryTranslateY.value = withSpring(0, { damping: 14, stiffness: 100 });
 
-    // Looping shimmer: slides from left to right, then resets
-    shimmerX.value = withRepeat(
-      withTiming(1, {
-        duration: AnimConfig.shimmerCycleDuration,
-        easing: Easing.inOut(Easing.ease),
-      }),
-      -1, // infinite
-      false // no reverse — restart from -1 each time
-    );
-  }, [visible, shimmerX, entryOpacity, entryTranslateY]);
+    // Only run shimmer loop if not reduced motion
+    if (config.shimmerCycleDuration > 0) {
+      shimmerX.value = withRepeat(
+        withTiming(1, {
+          duration: config.shimmerCycleDuration,
+          easing: Easing.inOut(Easing.ease),
+        }),
+        -1,
+        false
+      );
+    }
 
-  const handlePressIn = () => {
-    pressScale.value = withSpring(0.92, AnimConfig.pressFeedbackSpring);
-  };
+    return () => {
+      cancelAnimation(shimmerX);
+      cancelAnimation(pressScale);
+      cancelAnimation(entryOpacity);
+      cancelAnimation(entryTranslateY);
+    };
+  }, [visible, shimmerX, pressScale, entryOpacity, entryTranslateY, config, reducedMotion]);
 
-  const handlePressOut = () => {
-    pressScale.value = withSpring(1.0, AnimConfig.pressFeedbackSpring);
-  };
+  const handlePressIn = useCallback(() => {
+    pressScale.value = withSpring(0.92, config.pressFeedbackSpring);
+  }, [pressScale, config]);
 
-  const handlePress = () => {
-    // Haptic feedback (light impact)
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  const handlePressOut = useCallback(() => {
+    pressScale.value = withSpring(1.0, config.pressFeedbackSpring);
+  }, [pressScale, config]);
+
+  const handlePress = useCallback(async () => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch {
+      // Haptics not supported (web, simulator, some devices) — fail silently
+    }
     onPress?.();
-  };
+  }, [onPress]);
 
   const containerStyle = useAnimatedStyle(() => ({
     transform: [
@@ -82,16 +106,14 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
     opacity: entryOpacity.value,
   }));
 
-  /**
-   * Shimmer overlay: a semi-transparent white band that slides diagonally
-   * across the button. We animate its translateX based on shimmerX.
-   */
   const shimmerStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: shimmerX.value * 200 }, // 200px travel range
+      { translateX: shimmerX.value * (buttonWidth * 0.8) },
       { rotate: '20deg' },
     ],
   }));
+
+  if (!visible) return null;
 
   return (
     <Animated.View style={[styles.wrapper, containerStyle]}>
@@ -100,13 +122,19 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
         onPressOut={handlePressOut}
         onPress={handlePress}
         style={styles.pressable}
+        accessibilityRole="button"
+        accessibilityLabel="Share your game result"
+        accessibilityHint="Opens the share dialog to share your score"
       >
-        <View style={styles.button}>
-          {/* Shimmer overlay */}
+        <View style={styles.button} onLayout={handleLayout}>
           <Animated.View style={[styles.shimmer, shimmerStyle]} />
-
-          {/* Button content */}
-          <Text style={styles.icon}>🏆</Text>
+          <Text
+            style={styles.icon}
+            importantForAccessibility="no"
+            accessibilityElementsHidden
+          >
+            🏆
+          </Text>
           <Text style={styles.label}>Share Result</Text>
         </View>
       </Pressable>
@@ -133,12 +161,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    // Shadow for depth
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 8,
+    ...boxShadow(Colors.primary, 4, 16, 0.4, 8),
   },
   shimmer: {
     position: 'absolute',
@@ -146,7 +169,6 @@ const styles = StyleSheet.create({
     bottom: -30,
     width: 40,
     backgroundColor: Colors.shimmer,
-    // Slight blur effect via opacity
     opacity: 0.5,
   },
   icon: {

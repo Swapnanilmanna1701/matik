@@ -1,23 +1,30 @@
 /**
- * ConfettiCanvas fallback for platforms where @shopify/react-native-skia
- * is not available (e.g., web).
+ * ConfettiCanvas (web) — Reanimated-only particle burst fallback.
  *
- * Uses Reanimated-only approach: renders multiple Animated.View "particles"
- * with randomized physics trajectories.
+ * Used on web where @shopify/react-native-skia is unavailable.
+ *
+ * Production hardening:
+ *   - useWindowDimensions instead of stale Dimensions.get()
+ *   - Single shared progress value passed from parent (not per-particle)
+ *   - cancelAnimation on unmount
+ *   - React.memo on ConfettiParticle
+ *   - Reduced particle count for web perf
  */
 
-import React, { useMemo, useEffect } from 'react';
-import { StyleSheet, Dimensions, View } from 'react-native';
+import React, { useMemo, useEffect, useRef } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withTiming,
+  cancelAnimation,
   Easing,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { Colors, AnimConfig } from '../../constants/theme';
+import type { ConfettiCanvasProps } from '../../types';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const PARTICLE_COUNT = 40; // fewer for perf on web
+const PARTICLE_COUNT = 40; // fewer for web perf
 const BURST_DURATION = AnimConfig.confettiBurstDuration;
 const GRAVITY = 600;
 
@@ -31,10 +38,10 @@ interface Particle {
   size: number;
 }
 
-function generateParticles(): Particle[] {
+function generateParticles(screenW: number, screenH: number): Particle[] {
+  const centerX = screenW / 2;
+  const centerY = screenH * 0.35;
   const particles: Particle[] = [];
-  const centerX = SCREEN_WIDTH / 2;
-  const centerY = SCREEN_HEIGHT * 0.35;
 
   for (let i = 0; i < PARTICLE_COUNT; i++) {
     const angle = Math.random() * Math.PI * 2;
@@ -52,62 +59,85 @@ function generateParticles(): Particle[] {
   return particles;
 }
 
-interface ConfettiCanvasProps {
-  active: boolean;
-}
-
 export const ConfettiCanvas: React.FC<ConfettiCanvasProps> = ({ active }) => {
-  const particles = useMemo(() => generateParticles(), []);
+  const { width, height } = useWindowDimensions();
+  const activationCount = useRef(0);
+  if (active) activationCount.current += 1;
+
+  const particles = useMemo(
+    () => generateParticles(width, height),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [active, width, height]
+  );
+
+  const progress = useSharedValue(0);
+
+  useEffect(() => {
+    if (active) {
+      progress.value = 0;
+      progress.value = withTiming(1, {
+        duration: BURST_DURATION,
+        easing: Easing.linear,
+      });
+    }
+
+    return () => {
+      cancelAnimation(progress);
+    };
+  }, [active, progress]);
 
   if (!active) return null;
 
   return (
     <View style={styles.overlay} pointerEvents="none">
       {particles.map((p, i) => (
-        <ConfettiParticle key={i} particle={p} />
+        <ConfettiParticle key={i} particle={p} progress={progress} />
       ))}
     </View>
   );
 };
 
-const ConfettiParticle: React.FC<{ particle: Particle }> = ({ particle }) => {
-  const { x0, y0, vx, vy, rotSpeed, color, size } = particle;
-  const totalTime = BURST_DURATION / 1000;
-  const progress = useSharedValue(0);
+// ── Memoized particle ───────────────────────────────────────────────────
 
-  useEffect(() => {
-    progress.value = withTiming(1, {
-      duration: BURST_DURATION,
-      easing: Easing.linear,
+interface ConfettiParticleProps {
+  particle: Particle;
+  progress: SharedValue<number>;
+}
+
+const ConfettiParticle = React.memo<ConfettiParticleProps>(
+  ({ particle, progress }) => {
+    const { x0, y0, vx, vy, rotSpeed, color, size } = particle;
+    const totalTime = BURST_DURATION / 1000;
+
+    const style = useAnimatedStyle(() => {
+      const t = progress.value * totalTime;
+      const x = x0 + vx * t;
+      const y = y0 + vy * t + 0.5 * GRAVITY * t * t;
+      const rotation = rotSpeed * t;
+      const fadeStart = 0.6;
+      const opacity =
+        progress.value < fadeStart
+          ? 1
+          : 1 - (progress.value - fadeStart) / (1 - fadeStart);
+
+      return {
+        position: 'absolute' as const,
+        left: x - size / 2,
+        top: y - size / 2,
+        width: size,
+        height: size * 0.6,
+        borderRadius: 2,
+        backgroundColor: color,
+        opacity,
+        transform: [{ rotate: `${rotation}rad` }],
+      };
     });
-  }, [progress]);
 
-  const style = useAnimatedStyle(() => {
-    const t = progress.value * totalTime;
-    const x = x0 + vx * t;
-    const y = y0 + vy * t + 0.5 * GRAVITY * t * t;
-    const rotation = rotSpeed * t;
-    const fadeStart = 0.6;
-    const opacity =
-      progress.value < fadeStart
-        ? 1
-        : 1 - (progress.value - fadeStart) / (1 - fadeStart);
+    return <Animated.View style={style} />;
+  }
+);
 
-    return {
-      position: 'absolute' as const,
-      left: x - size / 2,
-      top: y - size / 2,
-      width: size,
-      height: size * 0.6,
-      borderRadius: 2,
-      backgroundColor: color,
-      opacity,
-      transform: [{ rotate: `${rotation}rad` }],
-    };
-  });
-
-  return <Animated.View style={style} />;
-};
+ConfettiParticle.displayName = 'ConfettiParticle';
 
 const styles = StyleSheet.create({
   overlay: {

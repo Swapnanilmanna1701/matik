@@ -1,37 +1,46 @@
 /**
- * Matiks Score Reveal - Design Tokens & Theme Constants
+ * Matiks Score Reveal — Design Tokens & Theme Constants
  *
  * Centralized theming so every component stays visually consistent.
- * All color, spacing, typography, and animation config lives here.
+ * Includes responsive font scaling, platform-aware shadows, and
+ * animation configs that respect reduced-motion preferences.
  */
 
+import { Dimensions, PixelRatio, Platform } from 'react-native';
+
+// ── Responsive Scaling ──────────────────────────────────────────────────
+const { width: SCREEN_W } = Dimensions.get('window');
+const BASE_WIDTH = 375; // iPhone 11 Pro baseline
+const scale = (size: number) =>
+  PixelRatio.roundToNearestPixel(size * (SCREEN_W / BASE_WIDTH));
+
+// ── Colors ──────────────────────────────────────────────────────────────
 export const Colors = {
-  /** Primary background – deep navy/space gradient anchors */
   bgDark: '#0B0D1A',
   bgMid: '#141729',
 
-  /** Accent palette */
-  primary: '#6C63FF', // vibrant indigo
+  primary: '#6C63FF',
   primaryLight: '#8B83FF',
   gold: '#FFD700',
   goldDark: '#C5A200',
   flame: '#FF6B35',
   flameDark: '#CC4A1A',
 
-  /** Text */
   textPrimary: '#FFFFFF',
   textSecondary: '#A0A3BD',
   textMuted: '#5A5D7A',
 
-  /** UI surfaces */
   cardBg: 'rgba(255,255,255,0.06)',
   cardBorder: 'rgba(255,255,255,0.10)',
   shimmer: 'rgba(255,255,255,0.35)',
 
-  /** Confetti particle colors */
+  /** Error boundary fallback */
+  error: '#FF4444',
+
   confetti: ['#FFD700', '#FF6B35', '#6C63FF', '#00E5A0', '#FF4081', '#00BFFF'],
 } as const;
 
+// ── Spacing ─────────────────────────────────────────────────────────────
 export const Spacing = {
   xs: 4,
   sm: 8,
@@ -41,65 +50,93 @@ export const Spacing = {
   xxl: 48,
 } as const;
 
+// ── Typography ──────────────────────────────────────────────────────────
 export const FontSize = {
-  caption: 12,
-  body: 16,
-  subtitle: 20,
-  title: 28,
-  hero: 64,
+  caption: scale(12),
+  body: scale(16),
+  subtitle: scale(20),
+  title: scale(28),
+  hero: scale(58),
 } as const;
 
 export const FontWeight = {
-  regular: '400' as const,
-  medium: '500' as const,
-  semibold: '600' as const,
-  bold: '700' as const,
-  black: '900' as const,
-};
-
-/** Shared spring / timing presets for Reanimated 3 */
-export const AnimConfig = {
-  /** Score counter total duration in ms */
-  scoreCountDuration: 2000,
-
-  /** Spring for the score overshoot effect */
-  scoreOvershootSpring: {
-    damping: 12,
-    stiffness: 120,
-    mass: 0.8,
-  },
-
-  /** Combo badge bounce spring */
-  comboBounceSpring: {
-    damping: 8,
-    stiffness: 180,
-    mass: 0.6,
-  },
-
-  /** Flame pulse cycle duration in ms */
-  flamePulseDuration: 800,
-
-  /** Rank slide-up config */
-  rankSlideSpring: {
-    damping: 14,
-    stiffness: 100,
-    mass: 1,
-  },
-  /** Stagger delay after score counter completes */
-  rankStaggerDelay: 200,
-
-  /** Share button shimmer cycle in ms */
-  shimmerCycleDuration: 2000,
-
-  /** Press feedback spring */
-  pressFeedbackSpring: {
-    damping: 10,
-    stiffness: 300,
-    mass: 0.5,
-  },
-
-  /** Confetti particle count */
-  confettiCount: 60,
-  /** Confetti burst duration in ms */
-  confettiBurstDuration: 2500,
+  regular: '400',
+  medium: '500',
+  semibold: '600',
+  bold: '700',
+  black: '900',
 } as const;
+
+// ── Platform-Aware Shadows ──────────────────────────────────────────────
+/**
+ * Returns cross-platform shadow styles.
+ * iOS uses shadow* props; Android uses elevation.
+ */
+export function boxShadow(
+  color: string,
+  offsetY: number,
+  radius: number,
+  opacity: number,
+  elevation: number
+) {
+  return Platform.select({
+    ios: {
+      shadowColor: color,
+      shadowOffset: { width: 0, height: offsetY },
+      shadowOpacity: opacity,
+      shadowRadius: radius,
+    },
+    android: {
+      elevation,
+    },
+    default: {
+      shadowColor: color,
+      shadowOffset: { width: 0, height: offsetY },
+      shadowOpacity: opacity,
+      shadowRadius: radius,
+    },
+  });
+}
+
+// ── Animation Config ────────────────────────────────────────────────────
+
+/**
+ * Returns animation durations. When `reducedMotion` is true, all durations
+ * collapse to near-instant so the UI still responds but without vestibular
+ * discomfort. Spring configs get critically damped.
+ */
+export function getAnimConfig(reducedMotion: boolean) {
+  const instant = reducedMotion;
+
+  return {
+    scoreCountDuration: instant ? 50 : 2000,
+
+    scoreOvershootSpring: instant
+      ? { damping: 100, stiffness: 300, mass: 1 }
+      : { damping: 12, stiffness: 120, mass: 0.8 },
+
+    comboBounceSpring: instant
+      ? { damping: 100, stiffness: 300, mass: 1 }
+      : { damping: 8, stiffness: 180, mass: 0.6 },
+
+    flamePulseDuration: instant ? 0 : 800,
+
+    rankSlideSpring: instant
+      ? { damping: 100, stiffness: 300, mass: 1 }
+      : { damping: 14, stiffness: 100, mass: 1 },
+
+    rankStaggerDelay: instant ? 0 : 200,
+
+    shimmerCycleDuration: instant ? 0 : 2000,
+
+    pressFeedbackSpring: instant
+      ? { damping: 100, stiffness: 300, mass: 1 }
+      : { damping: 10, stiffness: 300, mass: 0.5 },
+
+    confettiCount: instant ? 0 : 60,
+    confettiBurstDuration: instant ? 0 : 2500,
+  } as const;
+}
+
+/** Static fallback for module-level usage (non-reduced-motion) */
+export const AnimConfig = getAnimConfig(false);

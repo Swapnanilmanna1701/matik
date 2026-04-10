@@ -1,93 +1,117 @@
 /**
  * ScoreCounter — Animated number that "ticks up" from 0 to the target score.
  *
- * Approach:
- *   1. A shared value drives from 0 → targetScore via withTiming (easeOut).
- *   2. On completion, a second shared value applies a brief withSequence
- *      overshoot (scale 1 → 1.15 → 1.0) using withSpring.
- *   3. The displayed number is derived on the UI thread with useDerivedValue
- *      and rendered via an AnimatedTextInput trick to avoid setState.
- *
- * All animation logic stays on the UI thread — no JS-thread setState.
+ * Production hardening:
+ *   - cancelAnimation() on unmount to prevent stale callbacks
+ *   - Worklet-safe number formatting (no toLocaleString in worklets)
+ *   - Accessibility labels + live region for screen readers
+ *   - Edge-case guards (score <= 0, very large scores)
+ *   - Reduced-motion support via `reducedMotion` prop
+ *   - adjustsFontSizeToFit for extreme values
  */
 
 import React, { useEffect, useCallback } from 'react';
-import { StyleSheet, TextInput } from 'react-native';
+import { StyleSheet, TextInput, Platform } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedProps,
+  useAnimatedStyle,
   withTiming,
   withSequence,
   withSpring,
-  useAnimatedStyle,
+  cancelAnimation,
   Easing,
   runOnJS,
 } from 'react-native-reanimated';
-import { Colors, FontSize, FontWeight, AnimConfig } from '../constants/theme';
+import { Colors, FontSize, FontWeight, getAnimConfig } from '../constants/theme';
 
-// Animate a TextInput so we can update text on the UI thread via animatedProps
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
+/**
+ * Worklet-safe number formatter.
+ * `toLocaleString()` is NOT available in Hermes worklet runtime.
+ */
+function formatNumber(n: number): string {
+  'worklet';
+  const str = Math.round(n).toString();
+  let result = '';
+  let count = 0;
+  for (let i = str.length - 1; i >= 0; i--) {
+    if (count > 0 && count % 3 === 0) {
+      result = ',' + result;
+    }
+    result = str[i] + result;
+    count++;
+  }
+  return result;
+}
+
 interface ScoreCounterProps {
-  /** The final score to animate to */
   targetScore: number;
-  /** Called (on JS thread) when the count animation finishes */
   onCountComplete?: () => void;
+  /** When true, skip/shorten animations (WCAG reduced-motion) */
+  reducedMotion?: boolean;
 }
 
 export const ScoreCounter: React.FC<ScoreCounterProps> = ({
   targetScore,
   onCountComplete,
+  reducedMotion = false,
 }) => {
+  const config = getAnimConfig(reducedMotion);
+  const safeScore = Math.max(0, Math.round(targetScore));
+
   const count = useSharedValue(0);
-  const scale = useSharedValue(0.6); // start slightly small for dramatic entrance
+  const scale = useSharedValue(0.6);
 
   const handleComplete = useCallback(() => {
     onCountComplete?.();
   }, [onCountComplete]);
 
   useEffect(() => {
-    // Slight initial delay for dramatic effect
+    // Edge case: zero score — skip counting, just reveal
+    if (safeScore === 0) {
+      scale.value = withSpring(1.0, { damping: 14, stiffness: 200 });
+      handleComplete();
+      return;
+    }
+
     const timeout = setTimeout(() => {
-      // Animate the number value 0 → targetScore
       count.value = withTiming(
-        targetScore,
+        safeScore,
         {
-          duration: AnimConfig.scoreCountDuration,
+          duration: config.scoreCountDuration,
           easing: Easing.out(Easing.cubic),
         },
         (finished) => {
           'worklet';
           if (finished) {
-            // Overshoot bounce on the scale when counting completes
             scale.value = withSequence(
-              withSpring(1.12, AnimConfig.scoreOvershootSpring),
+              withSpring(1.12, config.scoreOvershootSpring),
               withSpring(1.0, { damping: 14, stiffness: 200 })
             );
-            // Notify JS thread that counting is done
             runOnJS(handleComplete)();
           }
         }
       );
 
-      // Scale entrance: 0.6 → 1.0
       scale.value = withSpring(1.0, {
         damping: 12,
         stiffness: 90,
         mass: 0.8,
       });
-    }, 300);
+    }, reducedMotion ? 0 : 300);
 
-    return () => clearTimeout(timeout);
-  }, [targetScore, count, scale, handleComplete]);
+    return () => {
+      clearTimeout(timeout);
+      cancelAnimation(count);
+      cancelAnimation(scale);
+    };
+  }, [safeScore, count, scale, handleComplete, config, reducedMotion]);
 
-  /**
-   * animatedProps lets us set `text` directly on the native TextInput
-   * from the UI thread — no setState, no bridge crossing.
-   */
-  const animatedProps = useAnimatedProps((): any => {
+  const animatedProps = useAnimatedProps((): Record<string, string> => {
     return {
-      text: Math.round(count.value).toLocaleString(),
+      text: formatNumber(count.value),
     };
   });
 
@@ -96,14 +120,28 @@ export const ScoreCounter: React.FC<ScoreCounterProps> = ({
   }));
 
   return (
-    <Animated.View style={[styles.container, animatedContainerStyle]}>
-      <Animated.Text style={styles.label}>YOUR SCORE</Animated.Text>
+    <Animated.View
+      style={[styles.container, animatedContainerStyle]}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={`Your score: ${safeScore.toLocaleString()}`}
+    >
+      <Animated.Text
+        style={styles.label}
+        accessibilityRole="header"
+      >
+        YOUR SCORE
+      </Animated.Text>
       <AnimatedTextInput
         editable={false}
         style={styles.score}
         animatedProps={animatedProps}
         defaultValue="0"
         underlineColorAndroid="transparent"
+        // @ts-expect-error — adjustsFontSizeToFit is valid on RN TextInput
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        importantForAccessibility="no"
       />
     </Animated.View>
   );
@@ -113,6 +151,7 @@ const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
     marginBottom: 8,
+    width: '100%',
   },
   label: {
     color: Colors.textSecondary,
@@ -127,8 +166,10 @@ const styles = StyleSheet.create({
     fontWeight: FontWeight.black,
     textAlign: 'center',
     padding: 0,
-    // Prevent cursor & selection on Android
-    // (editable=false handles most, but belt-and-suspenders)
-    minWidth: 220,
+    width: '80%',
+    ...Platform.select({
+      android: { textAlignVertical: 'center' },
+      default: {},
+    }),
   },
 });

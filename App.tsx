@@ -1,13 +1,23 @@
 /**
  * Matiks — Animated Score Reveal & Combo Streak UI
  *
- * Entry point: renders the ScoreRevealScreen as the root view.
- * Reanimated 3 is configured via babel.config.js plugin.
+ * Production entry point:
+ *   - SafeAreaProvider for notch/status-bar/home-indicator handling
+ *   - ErrorBoundary to catch Skia / animation crashes gracefully
+ *   - GestureHandlerRootView not needed (no gestures) but can be added
  */
 
 import React from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { ScoreRevealScreen } from './src/components/ScoreRevealScreen';
 
 export default function App() {
-  return <ScoreRevealScreen />;
+  return (
+    <SafeAreaProvider>
+      <ErrorBoundary>
+        <ScoreRevealScreen />
+      </ErrorBoundary>
+    </SafeAreaProvider>
+  );
 }
